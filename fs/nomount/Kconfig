@@ -2,7 +2,7 @@
 
 config NOMOUNT
 	tristate "NoMount Path Redirection Subsystem"
-	default y
+	default n
 	select KEYS
 	help
 	  NoMount allows path redirection and virtual file injection
