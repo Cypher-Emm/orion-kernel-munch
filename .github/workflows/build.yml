@@ -10,6 +10,7 @@ on:
         default: "munch-build-test-susfs"
         options:
           - munch-build-test-susfs
+          - munch-hyperos-susfs
           - munch-build-test
       zip_suffix:
         description: "Optional suffix for the output zip name (leave empty for none)"
