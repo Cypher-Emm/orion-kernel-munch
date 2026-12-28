@@ -1,0 +1,163 @@
+name: Build POCO F4 (munch) Kernel Zip
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to build"
+        required: true
+        type: choice
+        default: "munch-build-test-susfs"
+        options:
+          - munch-build-test-susfs
+          - munch-build-test
+      zip_suffix:
+        description: "Optional suffix for the output zip name (leave empty for none)"
+        required: false
+        type: string
+        default: "SuSFS"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 1
+
+      - name: Install build dependencies and LLVM/Clang 23
+        run: |
+          sudo apt-get update
+          sudo apt-get remove -y dwarves clang lld llvm || true
+          sudo apt-get install -y \
+            bc bison build-essential ca-certificates ccache cmake cpio curl \
+            device-tree-compiler flex git gnupg \
+            libdw-dev libelf-dev libssl-dev lsb-release \
+            python3 unzip wget zip zlib1g-dev
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm-23.list
+          sudo apt-get update
+          sudo apt-get install -y clang-23 lld-23 llvm-23
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/lib/llvm-23/bin:$PATH"
+          which clang && clang --version
+          which ld.lld && ld.lld --version
+          which llvm-objcopy
+
+      - name: Build and install pahole v1.30
+        run: |
+          git clone --depth=1 --recurse-submodules -b v1.30 https://github.com/acmel/dwarves.git /tmp/dwarves
+          cmake -S /tmp/dwarves -B /tmp/dwarves/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake --build /tmp/dwarves/build -j"$(nproc)"
+          sudo cmake --install /tmp/dwarves/build
+          sudo ldconfig
+          rm -rf /tmp/dwarves
+          which pahole
+          pahole --version
+
+      - name: Set up ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-${{ inputs.branch }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ inputs.branch }}-
+            ccache-${{ runner.os }}-
+
+      - name: Build kernel and recovery zip with munch/build.sh
+        env:
+          CC: "ccache clang"
+        run: |
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          export CCACHE_MAXSIZE="5G"
+          ccache -z || true
+          chmod +x munch/build.sh
+          bash munch/build.sh out
+          ccache -s || true
+
+      - name: Verify kernel config and DTB/DTBO
+        run: |
+          echo "=== KEY CONFIG OPTIONS ==="
+          grep -E "^(CONFIG_LOCALVERSION=|CONFIG_KSU|CONFIG_NOMOUNT=|CONFIG_EFI=|CONFIG_EFI_ARMSTUB_DTB_LOADER=|CONFIG_EFIVAR_FS=|CONFIG_DMI=|CONFIG_TMPFS_XATTR=|CONFIG_TMPFS_POSIX_ACL=|CONFIG_STACKPROTECTOR_PER_TASK=)" out/.config | sort
+
+          for sym in \
+            CONFIG_KSU=y \
+            CONFIG_NOMOUNT=y \
+            CONFIG_EFI=y \
+            CONFIG_EFI_ARMSTUB_DTB_LOADER=y \
+            CONFIG_DMI=y \
+            CONFIG_TMPFS_XATTR=y \
+            CONFIG_TMPFS_POSIX_ACL=y \
+            CONFIG_STACKPROTECTOR_PER_TASK=y; do
+            grep -qx "$sym" out/.config || { echo "MISSING REQUIRED CONFIG: $sym"; exit 1; }
+          done
+
+          if grep -qx "CONFIG_KSU_SUSFS=y" arch/arm64/configs/munch.fragment; then
+            for sym in \
+              CONFIG_KSU_SUSFS=y \
+              CONFIG_KSU_MULTI_MANAGER_SUPPORT=y \
+              CONFIG_KSU_SUSFS_SUS_PATH=y \
+              CONFIG_KSU_SUSFS_SUS_MOUNT=y \
+              CONFIG_KSU_SUSFS_SUS_KSTAT=y \
+              CONFIG_KSU_SUSFS_SPOOF_UNAME=y \
+              CONFIG_KSU_SUSFS_ENABLE_LOG=y \
+              CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y \
+              CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y \
+              CONFIG_KSU_SUSFS_OPEN_REDIRECT=y \
+              CONFIG_KSU_SUSFS_SUS_MAP=y \
+              CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y; do
+              grep -qx "$sym" out/.config || { echo "MISSING REQUIRED SUSFS CONFIG: $sym"; exit 1; }
+            done
+            grep -qx "# CONFIG_KSU_TRACEPOINT_HOOK is not set" out/.config || { echo "TRACEPOINT HOOK SHOULD BE DISABLED"; exit 1; }
+            echo "SUSFS config verification PASSED"
+          fi
+
+          dtc -I dtb -O dts -q out/arch/arm64/boot/dts/qcom/sm8250-xiaomi-munch-base.dtb > /tmp/base.dts
+          dtc -I dtb -O dts -q out/arch/arm64/boot/dts/qcom/sm8250-xiaomi-munch-overlay.dtbo > /tmp/overlay.dts
+          grep -qE '^\s+soc \{' /tmp/base.dts || { echo "MISSING /soc node in base DTB"; exit 1; }
+          grep -q 'dwc3@a600000' /tmp/base.dts || { echo "MISSING dwc3@a600000 node in base DTB"; exit 1; }
+          echo "DTB/DTBO node path verification PASSED"
+
+      - name: Prepare output zip
+        env:
+          RAW_SUFFIX: ${{ inputs.zip_suffix }}
+          BUILD_BRANCH: ${{ inputs.branch }}
+        run: |
+          KREL="$(cat out/include/config/kernel.release)"
+          SRC_ZIP="out/${KREL}-munch.zip"
+          test -f "$SRC_ZIP" || { echo "Expected zip not found: $SRC_ZIP"; ls -la out; exit 1; }
+
+          SAFE_SUFFIX="$(printf '%s' "$RAW_SUFFIX" | tr -cd 'A-Za-z0-9._-')"
+          SHORT_SHA="$(git rev-parse --short=9 HEAD)"
+          DATE_STR="$(date -u +%y%m%d-%H%M)"
+
+          if [ -n "$SAFE_SUFFIX" ]; then
+            FINAL_ZIP="out/${KREL}-munch-${SAFE_SUFFIX}-${DATE_STR}-${SHORT_SHA}.zip"
+          else
+            FINAL_ZIP="out/${KREL}-munch-${DATE_STR}-${SHORT_SHA}.zip"
+          fi
+
+          mv "$SRC_ZIP" "$FINAL_ZIP"
+          ls -lh "$FINAL_ZIP"
+          unzip -l "$FINAL_ZIP"
+          echo "FINAL_ZIP=$FINAL_ZIP" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=${BUILD_BRANCH}-${SAFE_SUFFIX:-kernel}-${DATE_STR}" >> "$GITHUB_ENV"
+
+      - name: Upload kernel zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.FINAL_ZIP }}
+          retention-days: 30
