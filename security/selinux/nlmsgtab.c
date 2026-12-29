@@ -187,9 +187,7 @@ int selinux_nlmsg_lookup(u16 sclass, u16 nlmsg_type, u32 *perm)
 			*perm = NETLINK_ROUTE_SOCKET__NLMSG;
 			return 0;
 		}
-		return nlmsg_perm(nlmsg_type, perm, nlmsg_route_perms,
-				  sizeof(nlmsg_route_perms));
-		break;
+		return selinux_nlmsg_lookup_android(sclass, nlmsg_type, perm);
 	case SECCLASS_NETLINK_TCPDIAG_SOCKET:
 		if (selinux_policycap_netlink_xperm()) {
 			*perm = NETLINK_TCPDIAG_SOCKET__NLMSG;
