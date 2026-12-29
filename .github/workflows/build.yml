@@ -28,6 +28,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - name: Free disk space
         run: |
@@ -75,10 +76,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-orion618-${{ runner.os }}-${{ inputs.branch }}-${{ github.sha }}
+          key: ccache-orion-${{ runner.os }}-${{ inputs.branch }}-${{ github.sha }}
           restore-keys: |
-            ccache-orion618-${{ runner.os }}-${{ inputs.branch }}-
-            ccache-orion618-${{ runner.os }}-
+            ccache-orion-${{ runner.os }}-${{ inputs.branch }}-
+            ccache-orion-${{ runner.os }}-
 
       - name: Build kernel zip
         env:
