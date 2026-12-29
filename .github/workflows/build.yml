@@ -113,6 +113,7 @@ jobs:
             CONFIG_KSU=y \
             CONFIG_KSU_SUSFS=y \
             CONFIG_KSU_MULTI_MANAGER_SUPPORT=y \
+            CONFIG_MUNCH_SECURE_PLAYBACK=y \
             CONFIG_NOMOUNT=y \
             CONFIG_MILLET=y \
             CONFIG_MSM_PERFORMANCE=y \
