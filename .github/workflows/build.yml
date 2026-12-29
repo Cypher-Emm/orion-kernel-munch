@@ -1,0 +1,198 @@
+name: Build Orion Kernel 6.18
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to build (main creates a Release; test uploads artifact only)"
+        required: true
+        type: choice
+        default: "main"
+        options:
+          - main
+          - test
+      release_tag:
+        description: "Release tag (used only on main, e.g. v2.0.0)"
+        required: false
+        type: string
+        default: "v2.0.0"
+      release_notes:
+        description: "Optional extra notes to include in the Release changelog"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 50
+          fetch-tags: true
+
+      - name: Install build dependencies and LLVM/Clang 23
+        run: |
+          sudo apt-get update
+          sudo apt-get remove -y dwarves clang lld llvm || true
+          sudo apt-get install -y \
+            bc bison build-essential ca-certificates ccache cmake cpio curl \
+            device-tree-compiler flex git gnupg \
+            libdw-dev libelf-dev libssl-dev lsb-release \
+            python3 unzip wget zip zlib1g-dev
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm-23.list
+          sudo apt-get update
+          sudo apt-get install -y clang-23 lld-23 llvm-23
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/lib/llvm-23/bin:$PATH"
+          clang --version
+          ld.lld --version
+
+      - name: Build and install pahole v1.30
+        run: |
+          git clone --depth=1 --recurse-submodules -b v1.30 https://github.com/acmel/dwarves.git /tmp/dwarves
+          cmake -S /tmp/dwarves -B /tmp/dwarves/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake --build /tmp/dwarves/build -j"$(nproc)"
+          sudo cmake --install /tmp/dwarves/build
+          sudo ldconfig
+          rm -rf /tmp/dwarves
+          pahole --version
+
+      - name: Set up ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-orion618-${{ runner.os }}-${{ inputs.branch }}-${{ github.sha }}
+          restore-keys: |
+            ccache-orion618-${{ runner.os }}-${{ inputs.branch }}-
+            ccache-orion618-${{ runner.os }}-
+
+      - name: Build kernel zip
+        env:
+          CC: "ccache clang"
+          REQ_BRANCH: ${{ inputs.branch }}
+          RAW_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          export CCACHE_MAXSIZE="5G"
+          ccache -z || true
+          chmod +x munch/build.sh
+          mkdir -p dist
+
+          SHORT_SHA="$(git rev-parse --short=9 HEAD)"
+          SAFE_TAG="$(printf '%s' "$RAW_TAG" | tr -cd 'A-Za-z0-9._-')"
+          if [ "$REQ_BRANCH" = "main" ] && [ -n "$SAFE_TAG" ]; then
+            LABEL="$SAFE_TAG"
+          else
+            LABEL="$(date -u +%y%m%d-%H%M)-${SHORT_SHA}"
+          fi
+
+          bash munch/build.sh out
+
+          KREL="$(cat out/include/config/kernel.release)"
+          SRC="out/${KREL}-munch.zip"
+          test -f "$SRC" || { echo "Missing zip: $SRC"; ls -la out/; exit 1; }
+
+          # Verify required configs
+          for sym in \
+            CONFIG_KSU=y \
+            CONFIG_KSU_SUSFS=y \
+            CONFIG_KSU_MULTI_MANAGER_SUPPORT=y \
+            CONFIG_NOMOUNT=y \
+            CONFIG_MILLET=y \
+            CONFIG_MSM_PERFORMANCE=y \
+            CONFIG_PROCESS_RECLAIM=y \
+            CONFIG_EFI=y \
+            CONFIG_DMI=y \
+            CONFIG_STACKPROTECTOR_PER_TASK=y; do
+            grep -qx "$sym" out/.config || { echo "MISSING REQUIRED CONFIG: $sym"; exit 1; }
+          done
+
+          DST="dist/${KREL}-munch-${LABEL}.zip"
+          cp "$SRC" "$DST"
+          ls -lh "$DST"
+
+          # Verify DTB node paths
+          dtc -I dtb -O dts -q out/arch/arm64/boot/dts/qcom/sm8250-xiaomi-munch-base.dtb > /tmp/base.dts
+          grep -qE '^\s+soc \{' /tmp/base.dts || { echo "MISSING /soc node in base DTB"; exit 1; }
+          grep -q 'dwc3@a600000' /tmp/base.dts || { echo "MISSING dwc3@a600000 node in base DTB"; exit 1; }
+          echo "DTB verification PASSED"
+
+          ccache -s || true
+          echo "RELEASE_LABEL=$LABEL" >> "$GITHUB_ENV"
+          echo "KREL=$KREL" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$SHORT_SHA" >> "$GITHUB_ENV"
+          ls -lh dist/
+
+      - name: Upload kernel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrionKernel-6.18-${{ env.RELEASE_LABEL }}-${{ inputs.branch }}
+          path: dist/*.zip
+          retention-days: 30
+
+      - name: Publish GitHub Release (main only)
+        if: inputs.branch == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RAW_TAG: ${{ inputs.release_tag }}
+          EXTRA_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          TAG="$(printf '%s' "$RAW_TAG" | tr -cd 'A-Za-z0-9._-')"
+          if [ -z "$TAG" ]; then
+            echo "ERROR: release_tag is required when publishing from main"
+            exit 1
+          fi
+
+          PREV_TAG="$(git tag --sort=-creatordate | grep -vxF "$TAG" | head -n 1 || true)"
+          if [ -n "$PREV_TAG" ]; then
+            CHANGES="$(git log --no-merges --pretty=format:'- %s (`%h`)' "${PREV_TAG}..HEAD")"
+            COMPARE_LINE="Changes since \`${PREV_TAG}\`:"
+          else
+            CHANGES="$(git log --no-merges -n 25 --pretty=format:'- %s (`%h`)')"
+            COMPARE_LINE="Release highlights:"
+          fi
+
+          {
+            echo "## Orion Kernel 6.18 \`${TAG}\` — \`${KREL}\`"
+            echo ""
+            echo "Synced to \`olzhas0986/kernel_munch-6.18\` \`munch-build-test\` (\`8d3380834\`) + **BakaSU** (\`noroiSU\` + \`BjiiSu\` + \`KOWSU\` + \`KernelSU\`) + **SuSFS v2.4.0**."
+            echo "Built from \`main\` (\`${SHORT_SHA}\`). Single universal zip (auto-detects HyperOS/MIUI vs AOSP panel size at runtime)."
+            echo ""
+            if [ -n "$EXTRA_NOTES" ]; then
+              echo "### Notes"
+              echo "$EXTRA_NOTES"
+              echo ""
+            fi
+            echo "### Changelog"
+            echo "$COMPARE_LINE"
+            echo "$CHANGES"
+            echo ""
+            echo "### Credits"
+            echo "Base Linux 6.18 POCO F4 (\`munch\`) port by [olzhas0986](https://github.com/olzhas0986/kernel_munch-6.18)."
+          } > /tmp/release_notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.zip --clobber
+            gh release edit "$TAG" --title "Orion Kernel 6.18 $TAG ($KREL)" --notes-file /tmp/release_notes.md
+          else
+            gh release create "$TAG" dist/*.zip \
+              --target "${GITHUB_SHA}" \
+              --title "Orion Kernel 6.18 $TAG ($KREL)" \
+              --notes-file /tmp/release_notes.md
+          fi
