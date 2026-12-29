@@ -14,3 +14,12 @@ config QCOM_SDE_DISPLAY
 	help
 	  Build the downstream msm_drm display stack for Xiaomi munch.
 	  Disable upstream DRM_MSM and the standalone L11R panel first.
+
+config QCOM_SDE_PANEL_DIM_TENTHS_MM
+	bool "Scale mm-unit panel dimensions to 0.1 mm for MIUI/HyperOS HWC"
+	depends on QCOM_SDE_DISPLAY
+	default n
+	help
+	  Scale physical panel dimensions from mm (70, 155) to 0.1 mm (700, 1550)
+	  as expected by MIUI/HyperOS HWC. Leave disabled for standard AOSP builds.
+

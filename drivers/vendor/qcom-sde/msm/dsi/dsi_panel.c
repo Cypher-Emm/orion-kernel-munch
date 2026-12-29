@@ -2062,9 +2062,13 @@ static int dsi_panel_parse_phy_props(struct dsi_panel *panel)
 		props->panel_width_mm = 0;
 		rc = 0;
 	} else {
+#ifdef CONFIG_QCOM_SDE_PANEL_DIM_TENTHS_MM
 		/* MIUI/HyperOS HWC expects 0.1 mm units (e.g. 700, 1550);
 		 * scale up mm-unit DTB values so xDpi/yDpi is not 10x too high. */
 		props->panel_width_mm = (val > 0 && val < 200) ? val * 10 : val;
+#else
+		props->panel_width_mm = val;
+#endif
 	}
 
 	rc = utils->read_u32(utils->data,
@@ -2075,7 +2079,11 @@ static int dsi_panel_parse_phy_props(struct dsi_panel *panel)
 		props->panel_height_mm = 0;
 		rc = 0;
 	} else {
+#ifdef CONFIG_QCOM_SDE_PANEL_DIM_TENTHS_MM
 		props->panel_height_mm = (val > 0 && val < 300) ? val * 10 : val;
+#else
+		props->panel_height_mm = val;
+#endif
 	}
 
 	str = utils->get_property(utils->data,

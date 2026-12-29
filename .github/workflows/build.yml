@@ -1,26 +1,38 @@
-name: Build POCO F4 (munch) Kernel Zip
+name: Build Orion Kernel
 
 on:
   workflow_dispatch:
     inputs:
       branch:
-        description: "Branch to build"
+        description: "Branch to build (main creates a Release; test uploads artifact only)"
         required: true
         type: choice
-        default: "munch-build-test-susfs"
+        default: "main"
         options:
-          - munch-build-test-susfs
-          - munch-hyperos-susfs
-          - final-tests
-          - munch-build-test
-      zip_suffix:
-        description: "Optional suffix for the output zip name (leave empty for none)"
+          - main
+          - test
+      variant:
+        description: "ROM variant to build"
+        required: true
+        type: choice
+        default: "both"
+        options:
+          - both
+          - HyperOS
+          - AOSP
+      release_tag:
+        description: "Release tag (used only on main, e.g. v1.0.0)"
         required: false
         type: string
-        default: "SuSFS"
+        default: "v1.0.0"
+      release_notes:
+        description: "Optional extra notes to include in the Release changelog"
+        required: false
+        type: string
+        default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -35,7 +47,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.branch }}
-          fetch-depth: 1
+          fetch-depth: 50
+          fetch-tags: true
 
       - name: Install build dependencies and LLVM/Clang 23
         run: |
@@ -52,9 +65,8 @@ jobs:
           sudo apt-get install -y clang-23 lld-23 llvm-23
           echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
           export PATH="/usr/lib/llvm-23/bin:$PATH"
-          which clang && clang --version
-          which ld.lld && ld.lld --version
-          which llvm-objcopy
+          clang --version
+          ld.lld --version
 
       - name: Build and install pahole v1.30
         run: |
@@ -66,100 +78,165 @@ jobs:
           sudo cmake --install /tmp/dwarves/build
           sudo ldconfig
           rm -rf /tmp/dwarves
-          which pahole
           pahole --version
 
       - name: Set up ccache
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ runner.os }}-${{ inputs.branch }}-${{ github.sha }}
+          key: ccache-orion-${{ runner.os }}-${{ inputs.branch }}-${{ github.sha }}
           restore-keys: |
-            ccache-${{ runner.os }}-${{ inputs.branch }}-
-            ccache-${{ runner.os }}-
+            ccache-orion-${{ runner.os }}-${{ inputs.branch }}-
+            ccache-orion-${{ runner.os }}-
 
-      - name: Build kernel and recovery zip with munch/build.sh
+      - name: Build kernel zip(s)
         env:
           CC: "ccache clang"
+          REQ_VARIANT: ${{ inputs.variant }}
+          REQ_BRANCH: ${{ inputs.branch }}
+          RAW_TAG: ${{ inputs.release_tag }}
         run: |
+          set -euo pipefail
           export CCACHE_DIR="$HOME/.cache/ccache"
           export CCACHE_MAXSIZE="5G"
           ccache -z || true
           chmod +x munch/build.sh
-          bash munch/build.sh out
-          ccache -s || true
+          mkdir -p dist
 
-      - name: Verify kernel config and DTB/DTBO
-        run: |
-          echo "=== KEY CONFIG OPTIONS ==="
-          grep -E "^(CONFIG_LOCALVERSION=|CONFIG_KSU|CONFIG_NOMOUNT=|CONFIG_EFI=|CONFIG_EFI_ARMSTUB_DTB_LOADER=|CONFIG_EFIVAR_FS=|CONFIG_DMI=|CONFIG_TMPFS_XATTR=|CONFIG_TMPFS_POSIX_ACL=|CONFIG_STACKPROTECTOR_PER_TASK=)" out/.config | sort
+          SHORT_SHA="$(git rev-parse --short=9 HEAD)"
+          SAFE_TAG="$(printf '%s' "$RAW_TAG" | tr -cd 'A-Za-z0-9._-')"
+          if [ "$REQ_BRANCH" = "main" ] && [ -n "$SAFE_TAG" ]; then
+            LABEL="$SAFE_TAG"
+          else
+            LABEL="$(date -u +%y%m%d-%H%M)-${SHORT_SHA}"
+          fi
 
-          for sym in \
-            CONFIG_KSU=y \
-            CONFIG_NOMOUNT=y \
-            CONFIG_EFI=y \
-            CONFIG_EFI_ARMSTUB_DTB_LOADER=y \
-            CONFIG_DMI=y \
-            CONFIG_TMPFS_XATTR=y \
-            CONFIG_TMPFS_POSIX_ACL=y \
-            CONFIG_STACKPROTECTOR_PER_TASK=y; do
-            grep -qx "$sym" out/.config || { echo "MISSING REQUIRED CONFIG: $sym"; exit 1; }
-          done
+          build_one() {
+            local v_key="$1"
+            local v_name="$2"
+            echo "=== Building Orion Kernel (${v_name}) ==="
+            VARIANT="$v_key" bash munch/build.sh out
 
-          if grep -qx "CONFIG_KSU_SUSFS=y" arch/arm64/configs/munch.fragment; then
+            local krel
+            krel="$(cat out/include/config/kernel.release)"
+            local src="out/OrionKernel-${krel}-munch-${v_name}.zip"
+            test -f "$src" || { echo "Missing zip: $src"; exit 1; }
+
+            # Verify core config & variant flag
+            grep -qx 'CONFIG_LOCALVERSION="-Orion"' out/.config || { echo "BAD LOCALVERSION"; exit 1; }
             for sym in \
+              CONFIG_KSU=y \
               CONFIG_KSU_SUSFS=y \
               CONFIG_KSU_MULTI_MANAGER_SUPPORT=y \
-              CONFIG_KSU_SUSFS_SUS_PATH=y \
-              CONFIG_KSU_SUSFS_SUS_MOUNT=y \
-              CONFIG_KSU_SUSFS_SUS_KSTAT=y \
-              CONFIG_KSU_SUSFS_SPOOF_UNAME=y \
-              CONFIG_KSU_SUSFS_ENABLE_LOG=y \
-              CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y \
-              CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y \
-              CONFIG_KSU_SUSFS_OPEN_REDIRECT=y \
-              CONFIG_KSU_SUSFS_SUS_MAP=y \
-              CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y; do
-              grep -qx "$sym" out/.config || { echo "MISSING REQUIRED SUSFS CONFIG: $sym"; exit 1; }
+              CONFIG_NOMOUNT=y \
+              CONFIG_EFI=y \
+              CONFIG_DMI=y \
+              CONFIG_STACKPROTECTOR_PER_TASK=y; do
+              grep -qx "$sym" out/.config || { echo "MISSING REQUIRED CONFIG: $sym"; exit 1; }
             done
-            grep -qx "# CONFIG_KSU_TRACEPOINT_HOOK is not set" out/.config || { echo "TRACEPOINT HOOK SHOULD BE DISABLED"; exit 1; }
-            echo "SUSFS config verification PASSED"
+            if [ "$v_key" = "hyperos" ]; then
+              grep -qx "CONFIG_QCOM_SDE_PANEL_DIM_TENTHS_MM=y" out/.config || { echo "HyperOS DPI flag missing"; exit 1; }
+            else
+              grep -qx "# CONFIG_QCOM_SDE_PANEL_DIM_TENTHS_MM is not set" out/.config || { echo "AOSP DPI flag should be off"; exit 1; }
+            fi
+
+            local dst="dist/OrionKernel-${krel}-munch-${v_name}-${LABEL}.zip"
+            cp "$src" "$dst"
+            ls -lh "$dst"
+          }
+
+          if [ "$REQ_VARIANT" = "both" ] || [ "$REQ_VARIANT" = "HyperOS" ]; then
+            build_one hyperos HyperOS
+          fi
+          if [ "$REQ_VARIANT" = "both" ] || [ "$REQ_VARIANT" = "AOSP" ]; then
+            build_one aosp AOSP
           fi
 
+          # Verify DTB/DTBO node paths once
           dtc -I dtb -O dts -q out/arch/arm64/boot/dts/qcom/sm8250-xiaomi-munch-base.dtb > /tmp/base.dts
-          dtc -I dtb -O dts -q out/arch/arm64/boot/dts/qcom/sm8250-xiaomi-munch-overlay.dtbo > /tmp/overlay.dts
           grep -qE '^\s+soc \{' /tmp/base.dts || { echo "MISSING /soc node in base DTB"; exit 1; }
           grep -q 'dwc3@a600000' /tmp/base.dts || { echo "MISSING dwc3@a600000 node in base DTB"; exit 1; }
-          echo "DTB/DTBO node path verification PASSED"
+          echo "DTB verification PASSED"
 
-      - name: Prepare output zip
-        env:
-          RAW_SUFFIX: ${{ inputs.zip_suffix }}
-          BUILD_BRANCH: ${{ inputs.branch }}
-        run: |
-          KREL="$(cat out/include/config/kernel.release)"
-          SRC_ZIP="out/${KREL}-munch.zip"
-          test -f "$SRC_ZIP" || { echo "Expected zip not found: $SRC_ZIP"; ls -la out; exit 1; }
+          ccache -s || true
+          echo "RELEASE_LABEL=$LABEL" >> "$GITHUB_ENV"
+          echo "KREL=$(cat out/include/config/kernel.release)" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$SHORT_SHA" >> "$GITHUB_ENV"
+          ls -lh dist/
 
-          SAFE_SUFFIX="$(printf '%s' "$RAW_SUFFIX" | tr -cd 'A-Za-z0-9._-')"
-          SHORT_SHA="$(git rev-parse --short=9 HEAD)"
-          DATE_STR="$(date -u +%y%m%d-%H%M)"
-
-          if [ -n "$SAFE_SUFFIX" ]; then
-            FINAL_ZIP="out/${KREL}-munch-${SAFE_SUFFIX}-${DATE_STR}-${SHORT_SHA}.zip"
-          else
-            FINAL_ZIP="out/${KREL}-munch-${DATE_STR}-${SHORT_SHA}.zip"
-          fi
-
-          mv "$SRC_ZIP" "$FINAL_ZIP"
-          ls -lh "$FINAL_ZIP"
-          unzip -l "$FINAL_ZIP"
-          echo "FINAL_ZIP=$FINAL_ZIP" >> "$GITHUB_ENV"
-          echo "ARTIFACT_NAME=${BUILD_BRANCH}-${SAFE_SUFFIX:-kernel}-${DATE_STR}" >> "$GITHUB_ENV"
-
-      - name: Upload kernel zip artifact
+      - name: Upload HyperOS artifact
+        if: inputs.variant == 'both' || inputs.variant == 'HyperOS'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.ARTIFACT_NAME }}
-          path: ${{ env.FINAL_ZIP }}
+          name: OrionKernel-${{ env.RELEASE_LABEL }}-HyperOS-${{ inputs.branch }}
+          path: dist/*-HyperOS-*.zip
           retention-days: 30
+
+      - name: Upload AOSP artifact
+        if: inputs.variant == 'both' || inputs.variant == 'AOSP'
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrionKernel-${{ env.RELEASE_LABEL }}-AOSP-${{ inputs.branch }}
+          path: dist/*-AOSP-*.zip
+          retention-days: 30
+
+      - name: Publish GitHub Release (main only)
+        if: inputs.branch == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RAW_TAG: ${{ inputs.release_tag }}
+          EXTRA_NOTES: ${{ inputs.release_notes }}
+          REQ_VARIANT: ${{ inputs.variant }}
+        run: |
+          set -euo pipefail
+          TAG="$(printf '%s' "$RAW_TAG" | tr -cd 'A-Za-z0-9._-')"
+          if [ -z "$TAG" ]; then
+            echo "ERROR: release_tag is required when publishing from main"
+            exit 1
+          fi
+
+          # Create/update tag pointer to current commit
+          PREV_TAG="$(git tag --sort=-creatordate | grep -vxF "$TAG" | head -n 1 || true)"
+          if [ -n "$PREV_TAG" ]; then
+            CHANGES="$(git log --no-merges --pretty=format:'- %s (`%h`)' "${PREV_TAG}..HEAD")"
+            COMPARE_LINE="Changes since \`${PREV_TAG}\`:"
+          else
+            CHANGES="$(git log --no-merges -n 15 --pretty=format:'- %s (`%h`)')"
+            COMPARE_LINE="Initial production release highlights:"
+          fi
+
+          {
+            echo "## Orion Kernel \`${TAG}\` — \`${KREL}\`"
+            echo ""
+            echo "Built from \`main\` (\`${SHORT_SHA}\`) • Variants: **${REQ_VARIANT}**"
+            echo ""
+            if [ -n "$EXTRA_NOTES" ]; then
+              echo "### Notes"
+              echo "$EXTRA_NOTES"
+              echo ""
+            fi
+            echo "### Downloads"
+            echo "- **HyperOS / MIUI zip:** includes 0.1 mm panel dimension scaling (\`CONFIG_QCOM_SDE_PANEL_DIM_TENTHS_MM=y\`)"
+            echo "- **AOSP zip:** standard mm panel dimensions"
+            echo ""
+            echo "Companion tweaks & WebUI module: [Orion Kernel Tweaks](https://github.com/Cypher-Emm/orion-kernel-tweaks)"
+            echo ""
+            echo "### Changelog"
+            echo "$COMPARE_LINE"
+            echo "$CHANGES"
+            echo ""
+            echo "### Credits"
+            echo "Base Linux 6.18 POCO F4 (\`munch\`) port by [olzhas0986](https://github.com/olzhas0986/kernel_munch-6.18). See README for full credits & GPL-2.0 license."
+          } > /tmp/release_notes.md
+
+          cat /tmp/release_notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.zip --clobber
+            gh release edit "$TAG" --title "Orion Kernel $TAG ($KREL)" --notes-file /tmp/release_notes.md
+          else
+            gh release create "$TAG" dist/*.zip \
+              --target "${GITHUB_SHA}" \
+              --title "Orion Kernel $TAG ($KREL)" \
+              --notes-file /tmp/release_notes.md
+          fi

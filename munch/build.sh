@@ -1,17 +1,33 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Build the kernel for the POCO F4 (munch) and pack the zip for the recovery.
-# usage: munch/build.sh [OUTPUT DIRECTORY]      see munch/README.md
+# Build Orion Kernel for the POCO F4 (munch) and pack the recovery zip.
+# usage: VARIANT=hyperos|aosp munch/build.sh [OUTPUT DIRECTORY]
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 OUT=$(realpath -m "${1:-out}")
 CC=${CC:-clang}
 JOBS=${JOBS:-$(nproc)}
+VARIANT=$(printf '%s' "${VARIANT:-hyperos}" | tr '[:upper:]' '[:lower:]')
 AK3_URL=https://github.com/osm0sis/AnyKernel3.git
 AK3_COMMIT=41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
 DTS=$OUT/arch/arm64/boot/dts/qcom/sm8250-xiaomi-munch
 CONFIGS=arch/arm64/configs
+
+case "$VARIANT" in
+	hyperos|miui)
+		VARIANT_LABEL=HyperOS
+		DIM_FLAG=--enable
+		;;
+	aosp)
+		VARIANT_LABEL=AOSP
+		DIM_FLAG=--disable
+		;;
+	*)
+		echo "invalid VARIANT='$VARIANT' (expected hyperos or aosp)" >&2
+		exit 1
+		;;
+esac
 
 for tool in ${CC##* } ld.lld llvm-objcopy python3 git bc flex bison; do
 	command -v "$tool" > /dev/null || { echo "missing tool: $tool" >&2; exit 1; }
@@ -22,6 +38,7 @@ mk() { make O="$OUT" ARCH=arm64 LLVM=1 LOCALVERSION= CC="$CC" -j"$JOBS" "$@"; }
 mkdir -p "$OUT"
 ./scripts/kconfig/merge_config.sh -m -O "$OUT" $CONFIGS/gki_defconfig \
 	$CONFIGS/munch-camera.fragment $CONFIGS/munch.fragment > "$OUT/merge_config.log"
+./scripts/config --file "$OUT/.config" "$DIM_FLAG" QCOM_SDE_PANEL_DIM_TENTHS_MM
 mk olddefconfig
 mk Image qcom/sm8250-xiaomi-munch.dtb
 
@@ -43,9 +60,9 @@ AK3=${AK3:-$OUT/AnyKernel3}
 git -C "$AK3" archive "$AK3_COMMIT" META-INF LICENSE tools/ak3-core.sh tools/busybox tools/magiskboot | tar -x -C "$ZIP"
 
 VERSION=$(cat "$OUT/include/config/kernel.release")
-sed "s/@VERSION@/$VERSION/" munch/anykernel.sh > "$ZIP/anykernel.sh"
+sed "s/@VERSION@/${VERSION} (${VARIANT_LABEL})/" munch/anykernel.sh > "$ZIP/anykernel.sh"
 
-NAME=$OUT/$VERSION-munch.zip
+NAME=$OUT/OrionKernel-${VERSION}-munch-${VARIANT_LABEL}.zip
 python3 - "$ZIP" "$NAME" <<'PY'
 import os, sys, zipfile
 src, name = sys.argv[1:]

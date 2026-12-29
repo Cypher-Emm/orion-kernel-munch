@@ -1,8 +1,8 @@
-### AnyKernel3 script for ACK 6.18 on the POCO F4 (munch)
+### AnyKernel3 script for Orion Kernel (ACK 6.18) on the POCO F4 (munch)
 ## AnyKernel3 by osm0sis @ xda-developers
 
 properties() { '
-kernel.string=@VERSION@ for the POCO F4
+kernel.string=Orion Kernel (@VERSION@) for POCO F4 (munch)
 do.devicecheck=1
 do.modules=0
 do.systemless=0
