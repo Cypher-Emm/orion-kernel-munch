@@ -11,6 +11,7 @@ on:
         options:
           - munch-build-test-susfs
           - munch-hyperos-susfs
+          - final-tests
           - munch-build-test
       zip_suffix:
         description: "Optional suffix for the output zip name (leave empty for none)"
