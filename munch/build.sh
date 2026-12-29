@@ -17,6 +17,11 @@ for tool in ${CC##* } ld.lld llvm-objcopy python3 git bc flex bison; do
 	command -v "$tool" > /dev/null || { echo "missing tool: $tool" >&2; exit 1; }
 done
 
+export KBUILD_BUILD_USER="${KBUILD_BUILD_USER:-Orion}"
+export KBUILD_BUILD_HOST="${KBUILD_BUILD_HOST:-OrionKernel}"
+export KBUILD_BUILD_TIMESTAMP="${KBUILD_BUILD_TIMESTAMP:-$(LC_ALL=C date -u)}"
+export KBUILD_BUILD_VERSION="${KBUILD_BUILD_VERSION:-1}"
+
 mk() { make O="$OUT" ARCH=arm64 LLVM=1 LOCALVERSION= CC="$CC" -j"$JOBS" "$@"; }
 
 mkdir -p "$OUT"
@@ -45,7 +50,7 @@ git -C "$AK3" archive "$AK3_COMMIT" META-INF LICENSE tools/ak3-core.sh tools/bus
 VERSION=$(cat "$OUT/include/config/kernel.release")
 sed "s/@VERSION@/$VERSION/" munch/anykernel.sh > "$ZIP/anykernel.sh"
 
-NAME=$OUT/$VERSION-munch.zip
+NAME=$OUT/OrionKernel-$VERSION-munch.zip
 python3 - "$ZIP" "$NAME" <<'PY'
 import os, sys, zipfile
 src, name = sys.argv[1:]

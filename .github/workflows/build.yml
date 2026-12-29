@@ -105,11 +105,18 @@ jobs:
           bash munch/build.sh out
 
           KREL="$(cat out/include/config/kernel.release)"
-          SRC="out/${KREL}-munch.zip"
+          SRC="out/OrionKernel-${KREL}-munch.zip"
           test -f "$SRC" || { echo "Missing zip: $SRC"; ls -la out/; exit 1; }
+
+          echo "=== Kernel Identity ==="
+          echo "kernel.release: $KREL"
+          cat out/include/generated/utsversion.h || true
+          cat out/include/generated/compile.h || true
+          echo "======================="
 
           # Verify required configs
           for sym in \
+            'CONFIG_LOCALVERSION="-Orion"' \
             CONFIG_KSU=y \
             CONFIG_KSU_SUSFS=y \
             CONFIG_KSU_MULTI_MANAGER_SUPPORT=y \
@@ -124,7 +131,7 @@ jobs:
             grep -qx "$sym" out/.config || { echo "MISSING REQUIRED CONFIG: $sym"; exit 1; }
           done
 
-          DST="dist/${KREL}-munch-${LABEL}.zip"
+          DST="dist/OrionKernel-${KREL}-munch-${LABEL}.zip"
           cp "$SRC" "$DST"
           ls -lh "$DST"
 
