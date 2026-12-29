@@ -1,0 +1,220 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Downstream msm-4.19 drivers ported for Xiaomi munch (POCO F4)
+
+menu "Xiaomi munch downstream drivers"
+
+config MSM_ADSPRPC
+	bool "QTI downstream FastRPC (adsprpc) for 4.19 vendor ABI"
+	depends on RPMSG && QCOM_SCM && DMABUF_HEAPS
+	help
+	  Downstream /dev/adsprpc-smd driver ported from msm-4.19.
+
+
+config MUNCH_SECURE_PLAYBACK
+	bool "Protected video playback on Xiaomi munch"
+	depends on MUNCH_QSEECOM && ARM_SMMU=y && ARM_SMMU_QCOM=y && ARM64_4K_PAGES
+	depends on MSM_VIDC_V4L2=y && QCOM_SDE_DISPLAY=y && QCOM_KGSL_IOMMU
+	depends on QCOM_KGSL=y && !QCOM_KGSL_USE_SHMEM && CRYPTO_DEV_QCE=n
+	default n
+	help
+	  Enable Kona protected ION, translation tables, video, display,
+	  GPU and the OEMCrypto QCE mapping interface together. The QCE
+	  device requires the matching munch overlay and active secure
+	  banks for all consumers. Leave disabled on other boards.
+
+config MILLET
+	bool "Reports about frozen apps for Xiaomi HyperOS"
+	depends on NET && INET && IPV6=y && NETFILTER && CGROUPS && FREEZER
+	depends on ANDROID_BINDER_IPC && ANDROID_VENDOR_HOOKS
+	help
+	  HyperOS freezes cached apps and expects the kernel to report binder
+	  calls, fatal signals and TCP packets for them over netlink, so that
+	  it can thaw them in time. Does nothing on other ROMs.
+
+config MUNCH_QSEECOM
+	bool "Munch legacy ION and QSEECOM"
+	depends on ARM64 && QCOM_SCM=y && DMABUF_HEAPS_SYSTEM=y && DMABUF_HEAPS_CMA=y
+if HAS_IOMEM
+source "drivers/vendor/kgsl/Kconfig"
+endif
+
+if DRM
+source "drivers/vendor/qcom-sde/Kconfig"
+endif
+
+if INPUT_MISC
+config INPUT_GOODIX_FP_SPI
+	tristate "Goodix SPI fingerprint sensor driver"
+	depends on INPUT && OF_GPIO && NET
+	help
+	  Say Y here to enable the driver for Goodix SPI fingerprint
+	  sensors. It controls the sensor supply, reset and interrupt
+	  lines, and exposes the /dev/goodix_fp ioctl and netlink ABI the
+	  fingerprint HAL expects.
+
+	  Only sensors driven by a TrustZone application are currently
+	  supported. Their SPI bus belongs to the secure world, which
+	  captures and matches fingerprints there. Sensors the operating
+	  system drives itself need SPI transfers this driver does not
+	  currently implement.
+
+	  If unsure, say N.
+
+config INPUT_FPC1020
+	tristate "FPC1020 fingerprint sensor"
+	depends on GPIOLIB && REGULATOR
+	help
+	  Some phones have this sensor instead of the one from Goodix. The
+	  driver controls its supply, reset and interrupt lines through the
+	  files in sysfs that the fingerprint HAL expects. The secure world
+	  does the rest.
+
+source "drivers/vendor/input/awinic-haptic/Kconfig"
+
+endif
+
+if INPUT_TOUCHSCREEN
+config TOUCHSCREEN_XIAOMI_TOUCHFEATURE
+	bool "Xiaomi touch feature (/dev/xiaomi-touch, /sys/class/touch)"
+	help
+	  msm-4.19 xiaomi_touch: touchfeature HAL ioctls and palm/p-sensor
+	  sysfs nodes used by the vendor sensors.touch HAL.
+
+config TOUCHSCREEN_SUPPORT_NEW_GAME_MODE
+	bool "Xiaomi touch: new game mode (aim sensitivity etc.)"
+	depends on TOUCHSCREEN_XIAOMI_TOUCHFEATURE
+source "drivers/vendor/input/focaltech_3658u/Kconfig"
+
+endif
+
+source "drivers/vendor/techpack/camera/Kconfig"
+source "drivers/vendor/media/synx/Kconfig"
+source "drivers/vendor/media/cvp/Kconfig"
+
+config MUNCH_AUDIO
+	bool "Xiaomi munch: downstream 4.19 techpack audio (APR/q6/bolero/kona)"
+	depends on ARCH_QCOM && SND_SOC && RPMSG && QCOM_Q6V5_PAS
+	select SND_SOC_COMPRESS
+	select SND_HWDEP
+	select REGMAP_MMIO
+	help
+	  Legacy QDSP6v2 audio stack used by the stock vendor audio HAL.
+
+if RC_CORE
+config IR_SPI_MUNCH
+	tristate "msm-4.19 Xiaomi SPI IR LED (/dev/ir_spi)"
+	depends on SPI && !IR_SPI
+	help
+	  Downstream Xiaomi ir-spi misc device used by the vendor consumerir HAL.
+
+endif
+
+if WLAN
+config WCNSS_MEM_PRE_ALLOC
+	tristate "WCNSS pre-alloc memory support"
+	help
+	  Pre-allocate memory for the WLAN driver module (downstream cnss_prealloc).
+
+source "drivers/vendor/wlan/cnss2/Kconfig"
+source "drivers/vendor/wlan/cnss_utils/Kconfig"
+source "drivers/vendor/wlan/cnss_genl/Kconfig"
+
+endif
+
+if STAGING
+source "drivers/vendor/wlan/qcacld-3.0/Kconfig"
+endif
+
+if NFC
+source "drivers/vendor/nfc/nq-nci/Kconfig"
+endif
+
+if POWER_SUPPLY
+source "drivers/vendor/power/qcom/Kconfig"
+endif
+
+config LEDS_QPNP_FLASH_V2
+	bool "PM8150L flash and torch LEDs (msm-4.19 ABI for the camera)"
+	depends on LEDS_CLASS && LEDS_TRIGGERS && QPNP_SMB5_MUNCH
+	help
+	  The downstream flash LED driver. The camera stack drives it through
+	  LED triggers, user space through /sys/class/leds/led:*.
+
+config MSM_PERFORMANCE
+	bool "CPU frequency requests of the Qualcomm perf HAL"
+	depends on CPU_FREQ
+	help
+	  Provide cpu_min_freq and cpu_max_freq of the msm_performance module
+	  from msm-4.19. The vendor perf HAL uses them to raise the speed for
+	  a short time, for example while an app starts.
+
+config MSM_RUN_QUEUE_STATS
+	bool "rq-stats/def_timer_ms in sysfs (msm-4.19 ABI)"
+	help
+	  The deferrable timer that the vendor msm_irqbalance daemon sleeps on.
+	  Without it the daemon exits and init restarts it forever.
+
+config MSM_BUS_NODES
+	bool "Bandwidth nodes for the power HAL (msm-4.19 ABI)"
+	depends on PM_DEVFREQ
+	select DEVFREQ_GOV_POWERSAVE
+	help
+	  devfreq devices that keep what the power HAL writes to them. Without
+	  them the HAL retries and logs four times per second forever.
+
+config MSM_SMP2P_SLEEPSTATE
+	bool "Tell the sensor DSP when the system sleeps"
+	depends on QCOM_SMP2P
+	help
+	  The driver of msm-4.19: one bit of a shared memory state follows the
+	  system sleep, and an interrupt of the DSP wakes the system up.
+
+config MSM_BT_POWER
+	bool "MSM Bluetooth Power Control (4.19 /dev/btpower for vendor BT HAL)"
+	depends on ARCH_QCOM && RFKILL
+	help
+	  Downstream bluetooth-power driver: rfkill + /dev/btpower ioctls used
+	  by the Qualcomm Bluetooth HAL to power the QCA6390 BT core.
+
+config BTFM_SLIM
+	bool "Bluetooth audio of the QCA6390 over SLIMbus"
+	depends on SLIMBUS=y && SND_SOC=y
+	help
+	  The codec side of the SLIMbus link that carries call audio and
+	  offloaded A2DP between the ADSP and the Bluetooth chip.
+
+config QCOM_ABL_DT_FIXUP
+	bool "Restore the root node of a DT patched by Qualcomm ABL"
+	depends on OF
+	help
+	  Qualcomm ABL applies the stock dtbo overlays to the DT it boots,
+	  which replace the root compatible and model with the downstream
+	  ones. Put back the values the boot image saved in
+	  /mainline-compatible and /mainline-model, so that drivers matching
+	  on the machine compatible recognise the SoC again.
+
+
+
+config ASHMEM_C
+	bool "Legacy C implementation of ashmem (no Rust toolchain)"
+	depends on SHMEM && !ASHMEM
+	help
+	  Restored C ashmem driver (removed upstream in ACK by
+	  "ANDROID: Remove C ashmem and memfd-ashmem-shim drivers") for builds
+	  without a Rust toolchain, where the Rust ASHMEM driver cannot be built.
+	  Provides /dev/ashmem with the same ioctl ABI.
+
+config MSM_VIDC_V4L2
+	bool "Qualcomm Kona downstream Venus V4L2 codec"
+	depends on VIDEO_DEV && QCOM_SCM && QCOM_MDT_LOADER
+	depends on DMABUF_HEAPS_SYSTEM && !VIDEO_QCOM_VENUS
+	depends on QCOM_KGSL || QCOM_SDE_DISPLAY
+	select VIDEOBUF2_V4L2
+	select VIDEOBUF2_DMA_SG
+	help
+	  Expose the legacy Qualcomm Codec2 ABI on video32 and video33.
+	  Kona uses external CVP and boots Venus firmware through PAS.
+
+source "drivers/vendor/sdx55/Kconfig"
+
+endmenu
