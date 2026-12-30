@@ -121,6 +121,8 @@ jobs:
             CONFIG_KSU_SUSFS=y \
             CONFIG_KSU_MULTI_MANAGER_SUPPORT=y \
             CONFIG_MUNCH_SECURE_PLAYBACK=y \
+            CONFIG_QTI_BCL_PMIC5=y \
+            CONFIG_MUNCH_BCL_GPU=y \
             CONFIG_NOMOUNT=y \
             CONFIG_MILLET=y \
             CONFIG_MSM_PERFORMANCE=y \
