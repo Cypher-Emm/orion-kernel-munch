@@ -1065,8 +1065,14 @@ static void process_release_memory(struct kgsl_process_private *private)
 		 * within kgsl so they will be freed eventually by kgsl
 		 */
 		if (!entry->pending_free) {
+			if (!kgsl_mem_entry_get(entry)) {
+				spin_unlock(&private->mem_lock);
+				next = next + 1;
+				continue;
+			}
 			entry->pending_free = 1;
 			spin_unlock(&private->mem_lock);
+			kgsl_mem_entry_put_deferred(entry);
 			kgsl_mem_entry_put_deferred(entry);
 		} else {
 			spin_unlock(&private->mem_lock);
@@ -4599,8 +4605,10 @@ static void kgsl_gpumem_vm_open(struct vm_area_struct *vma)
 {
 	struct kgsl_mem_entry *entry = vma->vm_private_data;
 
-	if (kgsl_mem_entry_get(entry) == 0)
+	if (kgsl_mem_entry_get(entry) == 0) {
 		vma->vm_private_data = NULL;
+		return;
+	}
 
 	atomic_inc(&entry->map_count);
 }
