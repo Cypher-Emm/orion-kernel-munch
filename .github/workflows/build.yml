@@ -28,7 +28,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Free disk space
         run: |
@@ -125,6 +125,7 @@ jobs:
             CONFIG_MUNCH_BCL_GPU=y \
             CONFIG_QCOM_FSA4480_I2C=y \
             CONFIG_MSM_NPU_SM8250=y \
+            CONFIG_LTO_CLANG_THIN=y \
             CONFIG_BOOTPARAM_HARDLOCKUP_PANIC=y \
             '# CONFIG_PSTORE_COMPRESS is not set' \
             '# CONFIG_LRU_GEN is not set' \
