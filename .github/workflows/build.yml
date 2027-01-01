@@ -123,6 +123,7 @@ jobs:
             CONFIG_MUNCH_SECURE_PLAYBACK=y \
             CONFIG_QTI_BCL_PMIC5=y \
             CONFIG_MUNCH_BCL_GPU=y \
+            CONFIG_QCOM_FSA4480_I2C=y \
             '# CONFIG_LRU_GEN is not set' \
             '# CONFIG_RCU_LAZY_DEFAULT_OFF is not set' \
             CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y \
