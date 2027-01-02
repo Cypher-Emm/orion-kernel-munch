@@ -34,7 +34,7 @@ The first argument is the output directory, `out` by default.
 
 ## Building by hand
 
-The configuration is `gki_defconfig` + `munch-camera.fragment` + `munch.fragment`, merged by `scripts/kconfig/merge_config.sh`. A build with `gki_defconfig` alone will not boot on this phone.
+The configuration is `gki_defconfig` + `munch.fragment`, merged by `scripts/kconfig/merge_config.sh`. A build with `gki_defconfig` alone will not boot on this phone.
 
 | File in the zip | Source |
 |---|---|
