@@ -2063,7 +2063,7 @@ static int fts_set_cur_value(int mode, int value)
 	FTS_INFO("touch mode:%d, value:%d", mode, value);
 
 	if (mode >= Touch_Mode_NUM) {
-		FTS_ERROR("mode is error:%d", mode);
+		FTS_DEBUG("mode is error:%d", mode);
 		return -EINVAL;
 	} else if (mode == Touch_Doubletap_Mode && value >= 0) {
 		fts_update_gesture_state(fts_data, GESTURE_DOUBLETAP, value != 0 ? true : false);
